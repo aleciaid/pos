@@ -10,6 +10,7 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { QRCodeSVG } from 'qrcode.react';
 import { generateDynamicQris } from '../utils/qris';
+import { checkQrisPayment } from '../utils/qrisCheck';
 
 export default function CashierPage() {
     const {
@@ -230,6 +231,11 @@ export default function CashierPage() {
 
     // Poll webhook.site to check for payment notification matching qrisTotal
     const checkQrisWebhook = async (expectedAmount: number, hasUniqueCode: boolean, startTime: number): Promise<boolean> => {
+        // Primary: external /check-payment endpoint (X-Shopee-Token)
+        if (settings.qrisCheckToken?.trim()) {
+            const r = await checkQrisPayment(expectedAmount, Math.floor(startTime / 1000), settings.qrisCheckToken, settings.qrisCheckApiKey || '');
+            return r.ok && r.paid;
+        }
         const token = settings.qrisWebhookToken?.trim();
         if (!token) return false;
         try {
@@ -327,7 +333,7 @@ export default function CashierPage() {
     // QRIS timer + polling effect — runs for ALL awaiting_qris tickets
     useEffect(() => {
         if (awaitingQrisTickets.length === 0) return;
-        const hasWebhook = !!(settings.qrisWebhookToken?.trim());
+        const hasWebhook = !!(settings.qrisCheckToken?.trim() || settings.qrisWebhookToken?.trim());
         const confirmed = new Set<string>(); // per-tick local flag
 
         const tick = setInterval(async () => {
@@ -357,7 +363,7 @@ export default function CashierPage() {
 
         return () => clearInterval(tick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [awaitingQrisTickets.map(t => t.id + ':' + t.qris?.startedAt).join('|'), settings.qrisWebhookToken]);
+    }, [awaitingQrisTickets.map(t => t.id + ':' + t.qris?.startedAt).join('|'), settings.qrisCheckToken, settings.qrisWebhookToken]);
 
     // Start QRIS for a ticket (reserve order no, set awaiting status, open modal)
     const startQrisForTicket = (ticketId: string) => {
@@ -1203,7 +1209,7 @@ export default function CashierPage() {
                             </div>
 
                             {/* Polling indicator */}
-                            {settings.qrisWebhookToken?.trim() && (
+                            {(settings.qrisCheckToken?.trim() || settings.qrisWebhookToken?.trim()) && (
                                 <div className="flex items-center gap-2 px-3 py-2 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
                                     <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse flex-shrink-0" />
                                     <span className="text-xs text-emerald-400">Memantau notifikasi pembayaran otomatis setiap 5 detik...</span>

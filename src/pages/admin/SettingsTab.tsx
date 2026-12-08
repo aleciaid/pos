@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import jsQR from 'jsqr';
 import { useStore } from '../../store';
 import { useToastStore } from '../../store/toast';
+import { checkQrisPayment } from '../../utils/qrisCheck';
 
 export default function SettingsTab() {
     const settings = useStore(s => s.settings);
@@ -17,6 +18,10 @@ export default function SettingsTab() {
     const [webhookUrl, setWebhookUrl] = useState(settings.webhookUrl || '');
     const [webhookAuthHeader, setWebhookAuthHeader] = useState(settings.webhookAuthHeader || '');
     const [qrisWebhookToken, setQrisWebhookToken] = useState(settings.qrisWebhookToken || '');
+    const [qrisCheckToken, setQrisCheckToken] = useState(settings.qrisCheckToken || '');
+    const [qrisCheckApiKey, setQrisCheckApiKey] = useState(settings.qrisCheckApiKey || '');
+    const [testingCheck, setTestingCheck] = useState(false);
+    const [checkTestAmount, setCheckTestAmount] = useState('');
     const [qrisConfigs, setQrisConfigs] = useState<any[]>(settings.qrisConfigs || []);
     const [testingWebhook, setTestingWebhook] = useState(false);
     const [generatingWebhook, setGeneratingWebhook] = useState(false);
@@ -152,8 +157,7 @@ export default function SettingsTab() {
         });
     };
 
-    const resetWebhookToken = async () => {
-        if (!confirm('Reset akan membuat URL baru. URL lama tidak bisa digunakan lagi. Lanjutkan?')) return;
+    const resetWebhookToken = async () => {        if (!confirm('Reset akan membuat URL baru. URL lama tidak bisa digunakan lagi. Lanjutkan?')) return;
         setQrisWebhookToken('');
         await saveSettings({ ...settings, qrisWebhookToken: '' });
         addToast('Token webhook direset');
@@ -199,11 +203,26 @@ export default function SettingsTab() {
         }
     };
 
+    const testQrisCheck = async () => {
+        if (!qrisCheckToken.trim()) { addToast('Masukkan X-Shopee-Token terlebih dahulu!', 'error'); return; }
+        const amount = parseInt(checkTestAmount) || 0;
+        if (amount <= 0) { addToast('Masukkan nominal tes', 'error'); return; }
+        setTestingCheck(true);
+        const r = await checkQrisPayment(amount, Math.floor(Date.now() / 1000), qrisCheckToken, qrisCheckApiKey);
+        setTestingCheck(false);
+        if (!r.ok) { addToast(`Gagal cek: ${r.error}`, 'error'); return; }
+        addToast(r.paid ? 'Pembayaran TERDETEKSI ✅' : 'Endpoint OK — belum ada pembayaran cocok', r.paid ? 'success' : 'info');
+    };
+
     const save = async () => {
         if (!pin.trim() || pin.length < 4) { addToast('PIN minimal 4 karakter!', 'error'); return; }
         if (!storeName.trim()) { addToast('Nama toko tidak boleh kosong!', 'error'); return; }
         if (webhookUrl.trim() && !webhookUrl.trim().startsWith('http')) {
             addToast('URL webhook harus diawali http:// atau https://', 'error');
+            return;
+        }
+        if (qrisCheckToken.trim() && !qrisCheckApiKey.trim()) {
+            addToast('X-API-Key wajib diisi jika X-Shopee-Token diisi!', 'error');
             return;
         }
         await saveSettings({
@@ -220,6 +239,8 @@ export default function SettingsTab() {
             webhookUrl: webhookUrl.trim(),
             webhookAuthHeader: webhookAuthHeader.trim(),
             qrisWebhookToken: qrisWebhookToken,
+            qrisCheckToken: qrisCheckToken.trim(),
+            qrisCheckApiKey: qrisCheckApiKey.trim(),
             qrisUniqueCodeEnabled: qrisUniqueCodeEnabled,
             qrisTimerDuration: Math.max(10, parseInt(qrisTimerDuration) || 60),
         });
@@ -446,6 +467,70 @@ export default function SettingsTab() {
   "storeName": "Nama Toko"
 }`}
                     </pre>
+                </div>
+            </div>
+
+            {/* QRIS Check-payment (token) */}
+            <div className="bg-surface-800 border border-surface-700 rounded-2xl p-6 space-y-5">
+                <h2 className="font-semibold text-base flex items-center gap-2">
+                    <span className="w-8 h-8 bg-gradient-to-br from-primary-500 to-indigo-600 rounded-lg flex items-center justify-center text-sm">🔎</span>
+                    Cek Pembayaran QRIS via Token
+                </h2>
+                <p className="text-xs text-surface-400 -mt-2">
+                    Verifikasi pembayaran langsung ke endpoint <code className="bg-surface-900 px-1 rounded">/check-payment</code>.
+                    Jika token diisi, metode ini dipakai lebih dulu (menggantikan polling webhook.site). Simpan pengaturan setelah isi.
+                </p>
+
+                <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${qrisCheckToken.trim() ? 'bg-primary-500/10 border-primary-500/20' : 'bg-surface-700/50 border-surface-600/50'}`}>
+                    <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${qrisCheckToken.trim() ? 'bg-primary-400 animate-pulse' : 'bg-surface-500'}`} />
+                    <span className={`text-xs font-medium flex-1 ${qrisCheckToken.trim() ? 'text-primary-400' : 'text-surface-400'}`}>
+                        {qrisCheckToken.trim() ? 'Aktif — cek pembayaran via token' : 'Belum diisi — fallback ke webhook.site'}
+                    </span>
+                </div>
+
+                <div>
+                    <label className="text-sm font-medium mb-1 block">X-Shopee-Token</label>
+                    <textarea
+                        rows={3}
+                        value={qrisCheckToken}
+                        onChange={e => setQrisCheckToken(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-surface-700 border border-surface-600 focus:border-primary-500 outline-none text-xs font-mono break-all resize-y"
+                        placeholder="Tempel token di sini (B:...)"
+                    />
+                    <p className="text-xs text-surface-500 mt-1">Disimpan lokal di browser (IndexedDB).</p>
+                </div>
+
+                <div>
+                    <label className="text-sm font-medium mb-1 block">X-API-Key <span className="text-red-400">*</span></label>
+                    <input
+                        type="text"
+                        value={qrisCheckApiKey}
+                        onChange={e => setQrisCheckApiKey(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-surface-700 border border-surface-600 focus:border-primary-500 outline-none text-sm font-mono"
+                        placeholder="Wajib diisi"
+                    />
+                    <p className="text-xs text-surface-500 mt-1">Wajib diisi jika X-Shopee-Token diisi.</p>
+                </div>
+
+                <div className="flex gap-2 items-end">
+                    <div className="flex-1">
+                        <label className="text-sm font-medium mb-1 block">Nominal Tes (Rp)</label>
+                        <input
+                            type="number"
+                            value={checkTestAmount}
+                            onChange={e => setCheckTestAmount(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-surface-700 border border-surface-600 focus:border-primary-500 outline-none text-sm"
+                            placeholder="mis. 8094"
+                        />
+                    </div>
+                    <button
+                        onClick={testQrisCheck}
+                        disabled={testingCheck || !qrisCheckToken.trim()}
+                        className="px-4 py-2 rounded-xl bg-surface-700 hover:bg-surface-600 text-sm font-medium transition disabled:opacity-50 flex items-center gap-2"
+                    >
+                        {testingCheck ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : '🔎'}
+                        Tes
+                    </button>
                 </div>
             </div>
 
