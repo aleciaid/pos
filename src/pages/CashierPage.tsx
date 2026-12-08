@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useStore } from '../store';
 import { useToastStore } from '../store/toast';
-import { formatRupiah, generateId, todayStr, formatDateTime } from '../utils/format';
+import { formatRupiah, generateId, todayStr, formatDateTime, normalizePhone } from '../utils/format';
 import type { CartItem, Order, OrderItem } from '../types';
 import { productsDB } from '../db';
 import Modal from '../components/Modal';
@@ -40,6 +40,8 @@ export default function CashierPage() {
     const [selectedMethod, setSelectedMethod] = useState('');
     const [cashReceived, setCashReceived] = useState('');
     const [refNo, setRefNo] = useState('');
+    const [notifDigitalEnabled, setNotifDigitalEnabled] = useState(false);
+    const [customerPhone, setCustomerPhone] = useState('');
     const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
     const [detailOrder, setDetailOrder] = useState<Order | null>(null);
     const [showReport, setShowReport] = useState(false);
@@ -219,6 +221,7 @@ export default function CashierPage() {
                         taxTotal: order.taxTotal,
                         paymentMethod: order.payment.methodName,
                         storeName: settings.storeName,
+                        customerPhone: order.customerPhone || '',
                         timestamp: new Date().toISOString(),
                     },
                 }),
@@ -370,6 +373,8 @@ export default function CashierPage() {
         const t = tickets.find(x => x.id === ticketId);
         if (!t) return;
         if (!selectedQrisId) { addToast('Pilih QRIS yang digunakan!', 'error'); return; }
+        const phone = notifDigitalEnabled ? normalizePhone(customerPhone) : '';
+        if (notifDigitalEnabled && !phone) { addToast('Nomor telepon pelanggan wajib diisi!', 'error'); return; }
         const code = settings.qrisUniqueCodeEnabled !== false ? Math.floor(Math.random() * 90) + 10 : 0;
         const sub = t.cart.reduce((s, c) => {
             let base = c.qty * c.unitPrice;
@@ -399,6 +404,7 @@ export default function CashierPage() {
             startedAt: Date.now(),
             duration: qrisDuration,
             orderNo,
+            ...(phone ? { customerPhone: phone } : {}),
         });
         setShowPayment(false);
         setQrisModalTicketId(ticketId);
@@ -460,6 +466,14 @@ export default function CashierPage() {
         const gt = after + tax;
         const effectiveTotal = pending ? pending.total : gt;
 
+        // Digital-notification phone (non-cash only). Pending QRIS carries its own captured value.
+        const phone = method.type === 'cash'
+            ? ''
+            : (pending ? (pending.customerPhone || '') : (notifDigitalEnabled ? normalizePhone(customerPhone) : ''));
+        if (method.type !== 'cash' && !pending && notifDigitalEnabled && !phone) {
+            addToast('Nomor telepon pelanggan wajib diisi!', 'error'); return;
+        }
+
         const orderItems: OrderItem[] = tCart.map(c => ({
             id: generateId(),
             kind: c.kind,
@@ -494,6 +508,7 @@ export default function CashierPage() {
                 ...(pending && pending.code > 0 ? { refNo: `QRIS-${pending.code}` } : (refNo ? { refNo } : {})),
             },
             note: t.cartNote || undefined,
+            ...(phone ? { customerPhone: phone } : {}),
             status: 'paid',
         };
 
@@ -520,6 +535,8 @@ export default function CashierPage() {
             setCashReceived('');
             setRefNo('');
             setSelectedMethod('');
+            setNotifDigitalEnabled(false);
+            setCustomerPhone('');
             setReceiptOrder(order);
             addToast('Transaksi berhasil! ✅');
         } else {
@@ -881,7 +898,7 @@ export default function CashierPage() {
                         <div className="flex items-center justify-between">
                             <h2 className="font-semibold text-lg">🛒 Keranjang</h2>
                             <button
-                                onClick={() => { newTicket(); setShowPayment(false); setCashReceived(''); setRefNo(''); setSelectedMethod(''); addToast('Order baru dibuat'); }}
+                                onClick={() => { newTicket(); setShowPayment(false); setCashReceived(''); setRefNo(''); setSelectedMethod(''); setNotifDigitalEnabled(false); setCustomerPhone(''); addToast('Order baru dibuat'); }}
                                 className="text-xs px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-500 font-medium transition"
                             >+ Order Baru</button>
                         </div>
@@ -894,7 +911,7 @@ export default function CashierPage() {
                                     return (
                                         <div
                                             key={t.id}
-                                            onClick={() => { selectTicket(t.id); setShowPayment(false); setCashReceived(''); setRefNo(''); setSelectedMethod(''); }}
+                                            onClick={() => { selectTicket(t.id); setShowPayment(false); setCashReceived(''); setRefNo(''); setSelectedMethod(''); setNotifDigitalEnabled(false); setCustomerPhone(''); }}
                                             className={`group flex items-center gap-1.5 whitespace-nowrap pl-2.5 pr-1.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition border ${isActive ? 'bg-primary-600 border-primary-500 text-white' : isQris ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25' : 'bg-surface-800 border-surface-700 text-surface-300 hover:bg-surface-700'}`}
                                         >
                                             {isQris && <span className="w-1.5 h-1.5 bg-amber-400 rounded-full animate-pulse" />}
@@ -1107,6 +1124,42 @@ export default function CashierPage() {
                         }
                         return (
                             <div className="space-y-4">
+                                {/* Notif Digital toggle */}
+                                <div
+                                    className={`rounded-xl border p-3 transition ${notifDigitalEnabled ? 'bg-primary-500/10 border-primary-500/30' : 'bg-surface-700/40 border-surface-600/50'}`}
+                                >
+                                    <div className="flex items-center justify-between">
+                                        <div className="min-w-0 pr-2">
+                                            <p className="text-sm font-medium flex items-center gap-1.5">🔔 Notif Digital</p>
+                                            <p className="text-xs text-surface-400 mt-0.5">Kirim notifikasi ke WhatsApp pelanggan</p>
+                                        </div>
+                                        <button
+                                            onClick={() => { setNotifDigitalEnabled(v => !v); }}
+                                            className={`w-10 h-5 rounded-full transition relative flex-shrink-0 ${notifDigitalEnabled ? 'bg-primary-500' : 'bg-surface-600'}`}
+                                        >
+                                            <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${notifDigitalEnabled ? 'left-5' : 'left-0.5'}`} />
+                                        </button>
+                                    </div>
+                                    {notifDigitalEnabled && (
+                                        <div className="mt-3">
+                                            <label className="text-xs text-surface-400 mb-1 block">Nomor Telepon Pelanggan</label>
+                                            <input
+                                                type="tel"
+                                                autoFocus
+                                                value={customerPhone}
+                                                onChange={e => setCustomerPhone(e.target.value)}
+                                                className="w-full py-2.5 px-3 rounded-xl bg-surface-700 border border-surface-600 focus:border-primary-500 outline-none text-sm font-mono"
+                                                placeholder="08xxxxxxxxxx atau 62xxxxxxxxxx"
+                                            />
+                                            {normalizePhone(customerPhone) && (
+                                                <p className="text-xs text-emerald-400 mt-1">
+                                                    Tersimpan sebagai <strong>{normalizePhone(customerPhone)}</strong>
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
                                 <div>
                                     <label className="text-sm font-medium mb-1 block">No. Referensi (opsional)</label>
                                     <input

@@ -37,6 +37,17 @@ export function todayStr(): string {
 }
 
 /**
+ * Normalize an Indonesian phone number to local 0-prefixed form.
+ * Strips non-digits; a leading "62" country code becomes "0"
+ * (e.g. "628123" / "+62 8123" → "08123").
+ */
+export function normalizePhone(input: string): string {
+    let digits = (input || '').replace(/[^\d]/g, '');
+    if (digits.startsWith('62')) digits = '0' + digits.slice(2);
+    return digits;
+}
+
+/**
  * Generate a unique SKU from a product name/category.
  * Format: <PREFIX><NNN> e.g. "MIN001", "KOP012". Ensures uniqueness
  * against `existing` SKUs (case-insensitive).

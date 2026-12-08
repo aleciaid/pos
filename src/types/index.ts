@@ -63,6 +63,7 @@ export interface Order {
     grandTotal: number;
     payment: OrderPayment;
     note?: string;
+    customerPhone?: string;
     status: 'paid' | 'void';
 }
 
@@ -144,6 +145,7 @@ export interface Ticket {
         startedAt: number;
         duration: number;
         orderNo: string;       // pre-reserved order number
+        customerPhone?: string; // normalized phone for digital notification
     };
     createdAt: string;
 }
